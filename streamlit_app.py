@@ -91,4 +91,4 @@ def load_agent():
         )
         overlap = len(q_words & combined_tokens)
 
-        min_required = 2 if len(q_words
+        min_required = 2 if len(q_words) >= 3 else 1

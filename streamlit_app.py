@@ -1,3 +1,4 @@
+import re
 from typing import TypedDict, List
 import numpy as np
 import faiss
@@ -9,6 +10,13 @@ from langchain_core.prompts import PromptTemplate
 from langgraph.graph import StateGraph, END
 
 st.set_page_config(page_title="Sportomic Podcast Q&A Agent", page_icon="🎙️")
+
+STOP_WORDS = {
+    "what", "your", "name", "this", "that", "with", "from", "have",
+    "about", "does", "were", "when", "where", "which", "would", "could",
+    "should", "there", "their", "they", "them", "been", "being", "into",
+    "will", "more", "some", "like", "just", "very", "also", "then", "than",
+}
 
 @st.cache_resource
 def load_agent():
@@ -69,71 +77,18 @@ def load_agent():
         return {"documents": docs}
 
     def grade_documents(state: GraphState) -> dict:
-        q_words = {
-            w.lower().strip("?.,!")
-            for w in state["question"].split()
-            if len(w) > 3
-        }
-        combined = " ".join(state["documents"]).lower()
-        overlap = sum(1 for w in q_words if w in combined)
-        is_rel = overlap >= 1
-        route = (
-            "Grounded Answer (Relevant Chunks Found)"
-            if is_rel
-            else "Fallback Triggered (Off-Topic / Not in Transcript)"
+        q_tokens = set(re.findall(r"\b[a-z0-9]+\b", state["question"].lower()))
+        q_words = {w for w in q_tokens if len(w) > 3 and w not in STOP_WORDS}
+
+        if not q_words:
+            return {
+                "is_relevant": False,
+                "route": "Fallback Triggered (Off-Topic / Not in Transcript)",
+            }
+
+        combined_tokens = set(
+            re.findall(r"\b[a-z0-9]+\b", " ".join(state["documents"]).lower())
         )
-        return {"is_relevant": is_rel, "route": route}
+        overlap = len(q_words & combined_tokens)
 
-    def route_after_grading(state: GraphState) -> str:
-        return "generate" if state["is_relevant"] else "fallback"
-
-    def generate(state: GraphState) -> dict:
-        context = "\n\n".join(state["documents"])
-        prompt = rag_prompt.format(context=context, question=state["question"])
-        raw_answer = call_llm(prompt, max_new_tokens=80)
-        return {
-            "generation": f"{raw_answer}\n\n--- Retrieved Excerpt ---\n{state['documents'][0]}"
-        }
-
-    def fallback(state: GraphState) -> dict:
-        return {
-            "generation": (
-                "I could not find relevant information in the podcast transcript "
-                "to answer this question. Please ask something related to the podcast."
-            )
-        }
-
-    workflow = StateGraph(GraphState)
-    workflow.add_node("retrieve", retrieve)
-    workflow.add_node("grade_documents", grade_documents)
-    workflow.add_node("generate", generate)
-    workflow.add_node("fallback", fallback)
-
-    workflow.set_entry_point("retrieve")
-    workflow.add_edge("retrieve", "grade_documents")
-    workflow.add_conditional_edges(
-        "grade_documents",
-        route_after_grading,
-        {"generate": "generate", "fallback": "fallback"},
-    )
-    workflow.add_edge("generate", END)
-    workflow.add_edge("fallback", END)
-
-    return workflow.compile()
-
-# UI
-st.title("🎙️ Sportomic Podcast Q&A Agent")
-st.caption("LangGraph + LangChain + FAISS + GPT-2 • Conditional relevance grading & hallucination fallback")
-
-with st.form("qa_form"):
-    question = st.text_input("Ask a question about the podcast:", placeholder="e.g., What is this podcast about?")
-    submitted = st.form_submit_button("Ask")
-
-if submitted and question.strip():
-    with st.spinner("Running LangGraph agent..."):
-        agent = load_agent()
-        result = agent.invoke({"question": question})
-    st.markdown("**LangGraph Route Status**")
-    st.info(result["route"])
-    st.markdown("**Answer & Retrieved Excerpt**")
-    st.write(result["generation"])
+        min_required = 2 if len(q_words

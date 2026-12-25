@@ -1,3 +1,10 @@
-import streamlit as st
-st.title("Test - App is working!")
-st.write("If you see this, Streamlit Cloud rendering is fine.")
+--extra-index-url https://download.pytorch.org/whl/cpu
+streamlit==1.44.0
+langgraph
+langchain-core
+langchain-text-splitters
+faiss-cpu
+sentence-transformers
+transformers
+torch
+numpy
